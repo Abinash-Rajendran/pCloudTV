@@ -189,9 +189,16 @@ class PCloudRepository(context: Context) {
             response.tfaToken?.takeIf { it.isNotEmpty() }?.let { token ->
                 return completeTwoFactor(service, token, code, username, attemptRegion)
             }
-            // A real credential/2FA rejection — do not retry with the plain password.
             val error = PCloudException.from(response, onLoginPath = true)
-            if (error.isAuthFailure || error.needsTwoFactor || error.isWrongRegion) throw error
+            Log.d(TAG, "Digest login on ${attemptRegion.name} answered ${response.result}")
+            // 2FA and wrong-region answers are definitive.
+            if (error.needsTwoFactor || error.isWrongRegion) throw error
+            // A 2000 from the digest form is NOT conclusive: it is also what a
+            // mismatched digest looks like (unusual characters in the password,
+            // a server that salts differently). Ask once more with the plain
+            // password over TLS before telling the user it is wrong. Anything
+            // else that is an auth failure (1000) is still final.
+            if (error.isAuthFailure && error.code != PCloudException.CODE_LOGIN_FAILED) throw error
         }
         digestResult.exceptionOrNull()?.let { if (it is PCloudException) throw it }
 
@@ -209,6 +216,7 @@ class PCloudRepository(context: Context) {
         response.tfaToken?.takeIf { it.isNotEmpty() }?.let { token ->
             return completeTwoFactor(service, token, code, username, attemptRegion)
         }
+        Log.d(TAG, "Plain login on ${attemptRegion.name} answered ${response.result}")
         throw PCloudException.from(response, onLoginPath = true)
     }
 

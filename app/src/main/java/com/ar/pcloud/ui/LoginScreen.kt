@@ -37,16 +37,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import com.ar.pcloud.data.model.ServerRegion
 import com.ar.pcloud.ui.theme.PCloudColors
 
@@ -179,6 +188,7 @@ fun LoginScreen(
                     onValueChange = { username = it },
                     label = "pCloud email",
                     keyboardType = KeyboardType.Email,
+                    imeAction = ImeAction.Next,
                     modifier = Modifier.focusRequester(firstField)
                 )
                 Spacer(Modifier.height(14.dp))
@@ -330,6 +340,24 @@ private fun LoginField(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    // On a TV a text field grabs the on-screen keyboard the moment it is focused,
+    // and a keyboard that is always up swallows the D-pad, so you cannot move on to
+    // the next field. Keep the keyboard closed while merely *passing through* and
+    // open it only when the user presses OK/Enter on the field.
+    var keyboardWanted by remember { mutableStateOf(false) }
+    LaunchedEffect(isFocused) {
+        if (!isFocused) {
+            keyboardWanted = false
+        } else if (!keyboardWanted) {
+            // Compose asks for the keyboard asynchronously on focus, so hide twice.
+            keyboard?.hide()
+            delay(150)
+            if (!keyboardWanted) keyboard?.hide()
+        }
+    }
 
     OutlinedTextField(
         value = value,
@@ -342,7 +370,9 @@ private fun LoginField(
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
         keyboardActions = KeyboardActions(
             onDone = { onImeAction() },
-            onGo = { onImeAction() }
+            onGo = { onImeAction() },
+            // "Next" on the Fire TV / Android TV keyboard: hop to the field below
+            onNext = { focusManager.moveFocus(FocusDirection.Down) }
         ),
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = PCloudColors.TextPrimary,
@@ -357,6 +387,19 @@ private fun LoginField(
         ),
         modifier = modifier
             .fillMaxWidth()
+            .onPreviewKeyEvent { event ->
+                // OK on the remote (DPAD_CENTER) opens the keyboard. Enter is left
+                // alone so a hardware keyboard still triggers the IME action.
+                if (event.key == Key.DirectionCenter) {
+                    if (event.type == KeyEventType.KeyUp) {
+                        keyboardWanted = true
+                        keyboard?.show()
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
             // A 2dp accent ring: the TextField's own border is too thin to spot
             // from across a room.
             .border(
